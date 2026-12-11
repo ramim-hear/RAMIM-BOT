@@ -442,18 +442,28 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 # --- FULL SECURITY SYSTEM ---
 SPAM = {}
 RAID_JOIN = []
-BAD_WORDS = ["boka", "madarchod", "chud", "mc", "bc", "bal", "khanki", "kutta", "fuck", "bitch"]
+BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc","bc","bal","khanki","magir","kutta","fuck","bitch","boka","gandu","randi","harami","sala","lora","heda","voda","putki","dhon","sex","porn","shit","dick","pussy","asshole","bastard","motherfucker","whore","slut","chodon","kamine","lund","gand","chut","bhosdike","behenchod","terimaki"]
 
 @bot.event
 async def on_message(message):
     if message.author.bot:
         return
-            msg = message.content.lower()
+               import re
+    msg_raw = message.content.lower()
+    msg = re.sub(r'[^a-z0-9]', '', msg_raw)
+    msg = re.sub(r'(.)\1+', r'\1', msg)
     for word in BAD_WORDS:
         if word in msg:
-            await message.delete()
-            await message.channel.send("Gali dibi na!")
-            return
+            try:
+                await message.delete()
+            except:
+                pass
+            try:
+                await message.author.timeout(discord.utils.utcnow() + timedelta(minutes=10), reason="Slang use")
+                await message.channel.send(f"{message.author.mention} Slang use korsos! 10 min Timeout! 🤫")
+            except:
+                await message.channel.send(f"{message.author.mention} Gali dibi na!")
+            return     
     now = time.time()
     u = message.author.id
     SPAM.setdefault(u, []).append(now)

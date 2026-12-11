@@ -442,11 +442,18 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 # --- FULL SECURITY SYSTEM ---
 SPAM = {}
 RAID_JOIN = []
+BAD_WORDS = ["boka", "madarchod", "chud", "mc", "bc", "bal", "khanki", "kutta", "fuck", "bitch"]
 
 @bot.event
 async def on_message(message):
     if message.author.bot:
         return
+            msg = message.content.lower()
+    for word in BAD_WORDS:
+        if word in msg:
+            await message.delete()
+            await message.channel.send("Gali dibi na!")
+            return
     now = time.time()
     u = message.author.id
     SPAM.setdefault(u, []).append(now)

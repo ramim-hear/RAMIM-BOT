@@ -1,0 +1,453 @@
+"""A configurable Discord moderation bot. See README.md before running."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import time
+from collections import defaultdict, deque
+from datetime import timedelta
+from pathlib import Path
+from urllib.parse import urlparse
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+from dotenv import load_dotenv
+
+
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = BASE_DIR / "config.json"
+URL_RE = re.compile(r"https?://[^\s<>]+|www\.[^\s<>]+", re.IGNORECASE)
+PHISHING_TERMS = ("nitro-free", "free-nitro", "steamcommunity-gift", "discord-gift", "claim-reward")
+
+
+def load_config() -> dict:
+    try:
+        with CONFIG_PATH.open(encoding="utf-8") as config_file:
+            config = json.load(config_file)
+    except FileNotFoundError as exc:
+        raise RuntimeError("config.json is missing. Copy config.example.json to config.json and edit it.") from exc
+    if not isinstance(config, dict):
+        raise RuntimeError("config.json must contain a JSON object.")
+    return config
+
+
+def normalized_domains(config_key: str, config: dict) -> set[str]:
+    return {str(domain).lower().strip().removeprefix("www.") for domain in config.get(config_key, [])}
+
+
+class SecurityBot(commands.Bot):
+    def __init__(self, config: dict):
+        intents = discord.Intents.default()
+        intents.members = True
+        intents.message_content = True
+        super().__init__(command_prefix="!", intents=intents)
+        self.config = config
+        self.message_times: dict[tuple[int, int], deque[float]] = defaultdict(deque)
+        self.recent_messages: dict[tuple[int, int], deque[tuple[float, str, discord.Message]]] = defaultdict(deque)
+        self.join_times: dict[int, deque[float]] = defaultdict(deque)
+        self.lockdown_backups: dict[tuple[int, int], discord.PermissionOverwrite] = {}
+        self.raid_lockdowns: set[int] = set()
+        self.protection_disabled: set[int] = set()
+        self.nuked_users: set[tuple[int, int]] = set()
+
+    async def setup_hook(self) -> None:
+        verified_id = int(self.config.get("verified_role_id", 0))
+        unverified_id = int(self.config.get("unverified_role_id", 0))
+        if verified_id:
+            self.add_view(VerifyView(verified_id, unverified_id))
+        await self.tree.sync()
+
+    async def log(self, guild: discord.Guild, message: str) -> None:
+        channel_id = int(self.config.get("log_channel_id", 0))
+        channel = guild.get_channel(channel_id) if channel_id else None
+        if isinstance(channel, discord.TextChannel):
+            try:
+                await channel.send(message[:1900])
+            except discord.HTTPException:
+                logging.exception("Could not send a moderation log to guild %s", guild.id)
+
+    async def on_ready(self) -> None:
+        logging.info("Logged in as %s (%s)", self.user, self.user.id if self.user else "unknown")
+
+    async def on_member_join(self, member: discord.Member) -> None:
+        unverified_id = int(self.config.get("unverified_role_id", 0))
+        if unverified_id:
+            role = member.guild.get_role(unverified_id)
+            if role:
+                try:
+                    await member.add_roles(role, reason="New member verification gate")
+                except discord.HTTPException:
+                    logging.exception("Could not assign the unverified role")
+
+        if not self.protection_enabled(member.guild):
+            return
+
+        now = time.monotonic()
+        joins = self.join_times[member.guild.id]
+        joins.append(now)
+        window = max(1, int(self.config.get("raid_window_seconds", 10)))
+        while joins and now - joins[0] > window:
+            joins.popleft()
+        threshold = max(2, int(self.config.get("raid_joins", 5)))
+        if len(joins) >= threshold and member.guild.id not in self.raid_lockdowns:
+            joins.clear()
+            locked = await self.apply_lockdown(member.guild)
+            if locked:
+                self.raid_lockdowns.add(member.guild.id)
+            outcome = "enabled" if locked else "NOT enabled (check my permissions)"
+            await self.log(member.guild, f"🚨 RAID: {threshold}+ joins in {window}s, lockdown {outcome}.")
+            await self.alert_owner(
+                member.guild,
+                f"🚨 RAID: {threshold}+ members joined within {window} seconds. Lockdown {outcome}.",
+            )
+
+    async def on_message(self, message: discord.Message) -> None:
+        if not message.guild or message.author.bot or not isinstance(message.author, discord.Member):
+            return
+
+        # Duplicate spam runs for everyone except the server owner, so it is checked
+        # before the manage_messages exemption below.
+        if await self.check_duplicate_spam(message):
+            return
+
+        if message.author.guild_permissions.manage_messages:
+            return
+
+        if self.has_suspicious_link(message.content):
+            try:
+                await message.delete()
+                await self.log(message.guild, f"🔗 Deleted suspicious link from {message.author.mention} in {message.channel.mention}.")
+            except discord.HTTPException:
+                logging.exception("Could not remove suspicious link")
+            return
+
+        lowered = message.content.casefold()
+        bad_words = [str(word).casefold().strip() for word in self.config.get("bad_words", []) if str(word).strip()]
+        if any(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", lowered) for word in bad_words):
+            try:
+                await message.delete()
+                await self.log(message.guild, f"🧹 Deleted a filtered message from {message.author.mention} in {message.channel.mention}.")
+            except discord.HTTPException:
+                logging.exception("Could not remove filtered message")
+            return
+
+        now = time.monotonic()
+        key = (message.guild.id, message.author.id)
+        timestamps = self.message_times[key]
+        timestamps.append(now)
+        window = max(1, int(self.config.get("spam_window_seconds", 8)))
+        while timestamps and now - timestamps[0] > window:
+            timestamps.popleft()
+        threshold = max(2, int(self.config.get("spam_messages", 6)))
+        if len(timestamps) >= threshold:
+            timestamps.clear()
+            minutes = max(1, int(self.config.get("spam_timeout_minutes", 10)))
+            try:
+                await message.author.timeout(timedelta(minutes=minutes), reason="Automatic anti-spam timeout")
+                await self.log(message.guild, f"⏱️ Timed out {message.author.mention} for spam ({minutes} minutes).")
+            except discord.HTTPException:
+                logging.exception("Could not timeout spammer")
+
+    async def check_duplicate_spam(self, message: discord.Message) -> bool:
+        """Delete a run of identical messages and timeout the author.
+
+        Works in every channel the bot can see, voice channel text chats included,
+        since those arrive here too. The server owner is never touched.
+        """
+        guild = message.guild
+        if guild is None:
+            return False
+        if message.author.id == guild.owner_id:
+            return False
+
+        content = re.sub(r"\s+", " ", message.content).strip().casefold()
+        if not content:
+            return False
+
+        now = time.monotonic()
+        key = (guild.id, message.author.id)
+        history = self.recent_messages[key]
+        window = max(1, int(self.config.get("duplicate_window_seconds", 300)))
+        while history and now - history[0][0] > window:
+            history.popleft()
+        history.append((now, content, message))
+
+        limit = max(2, int(self.config.get("duplicate_messages", 3)))
+        matches = [entry for entry in history if entry[1] == content]
+        if len(matches) < limit:
+            return False
+
+        for _, _, previous in matches:
+            try:
+                await previous.delete()
+            except discord.HTTPException:
+                logging.exception("Could not delete a duplicate message in channel %s", previous.channel.id)
+
+        removed = {id(entry[2]) for entry in matches}
+        self.recent_messages[key] = deque(entry for entry in history if id(entry[2]) not in removed)
+
+        minutes = max(1, int(self.config.get("duplicate_timeout_minutes", 5)))
+        timeout_note = ""
+        try:
+            await message.author.timeout(timedelta(minutes=minutes), reason="Duplicate spam")
+        except discord.HTTPException:
+            timeout_note = " (timeout failed: my role is too low)"
+            logging.exception("Could not timeout the duplicate spammer")
+
+        where = ", ".join(dict.fromkeys(entry[2].channel.mention for entry in matches))
+        await self.log(
+            guild,
+            f"♻️ Deleted {len(matches)} identical messages from {message.author.mention} in {where} "
+            f"and timed them out for {minutes} minutes{timeout_note}.",
+        )
+        return True
+
+    async def on_message_delete(self, message: discord.Message) -> None:
+        if message.guild and not message.author.bot:
+            preview = discord.utils.escape_markdown(message.content[:250]) or "(no text or embed)"
+            await self.log(message.guild, f"🗑️ Message authored by {message.author} was deleted in {message.channel.mention}: {preview}")
+
+    async def on_bulk_message_delete(self, messages: list[discord.Message]) -> None:
+        if messages and messages[0].guild:
+            await self.log(messages[0].guild, f"🗑️ {len(messages)} messages bulk-deleted in {messages[0].channel.mention}.")
+
+    async def on_member_ban(self, guild: discord.Guild, user: discord.User) -> None:
+        await self.log(guild, f"🔨 {user} was banned.")
+
+    async def on_member_remove(self, member: discord.Member) -> None:
+        # Member removal also fires for voluntary leaves; only report a kick when
+        # the corresponding audit entry is available and recent.
+        try:
+            async for entry in member.guild.audit_logs(limit=6, action=discord.AuditLogAction.kick):
+                if entry.target and entry.target.id == member.id and entry.created_at.timestamp() > time.time() - 15:
+                    await self.log(member.guild, f"👢 {member} was kicked by {entry.user}.")
+                    break
+        except discord.Forbidden:
+            logging.info("Enable View Audit Log if you want kick attribution in the log channel")
+        except discord.HTTPException:
+            logging.exception("Could not inspect the kick audit log")
+
+    def has_suspicious_link(self, content: str) -> bool:
+        domains = normalized_domains("blocked_domains", self.config)
+        shorteners = normalized_domains("suspicious_url_shorteners", self.config)
+        for match in URL_RE.findall(content):
+            raw_url = match if match.lower().startswith(("http://", "https://")) else f"https://{match}"
+            host = (urlparse(raw_url).hostname or "").lower().removeprefix("www.")
+            if any(host == domain or host.endswith(f".{domain}") for domain in domains | shorteners):
+                return True
+            if any(term in raw_url.lower() for term in PHISHING_TERMS):
+                return True
+            if not self.config.get("allow_links", True):
+                return True
+        return False
+
+    async def apply_lockdown(self, guild: discord.Guild) -> bool:
+        """Deny @everyone message sending in text channels, preserving prior settings in memory."""
+        everyone = guild.default_role
+        changed = False
+        for channel in guild.text_channels:
+            key = (guild.id, channel.id)
+            if key in self.lockdown_backups:
+                continue
+            current = channel.overwrites_for(everyone)
+            self.lockdown_backups[key] = current
+            updated = discord.PermissionOverwrite.from_pair(*current.pair())
+            updated.send_messages = False
+            try:
+                await channel.set_permissions(everyone, overwrite=updated, reason="Security lockdown")
+                changed = True
+            except discord.HTTPException:
+                logging.exception("Could not lock channel %s", channel.id)
+                self.lockdown_backups.pop(key, None)
+        return changed
+
+    async def remove_lockdown(self, guild: discord.Guild) -> int:
+        restored = 0
+        for key, overwrite in list(self.lockdown_backups.items()):
+            if key[0] != guild.id:
+                continue
+            channel = guild.get_channel(key[1])
+            if isinstance(channel, discord.TextChannel):
+                try:
+                    await channel.set_permissions(guild.default_role, overwrite=overwrite, reason="Lockdown lifted")
+                    restored += 1
+                except discord.HTTPException:
+                    logging.exception("Could not restore channel %s", channel.id)
+            self.lockdown_backups.pop(key, None)
+        return restored
+
+
+bot = SecurityBot(load_config())
+
+
+def admin_only():
+    return app_commands.checks.has_permissions(administrator=True)
+
+
+def staff_only():
+    """Allow admins and moderators (Manage Messages / Moderate Members)."""
+
+    async def predicate(interaction: discord.Interaction) -> bool:
+        permissions = getattr(interaction.user, "guild_permissions", None)
+        if interaction.guild is None or permissions is None:
+            raise app_commands.AppCommandError("This command can only be used in a server.")
+        if permissions.administrator or permissions.manage_messages or permissions.moderate_members:
+            return True
+        raise app_commands.MissingPermissions(["manage_messages"])
+
+    return app_commands.check(predicate)
+
+
+def get_guild(interaction: discord.Interaction) -> discord.Guild:
+    if interaction.guild is None:
+        raise app_commands.AppCommandError("This command can only be used in a server.")
+    return interaction.guild
+
+
+@bot.tree.command(name="ban", description="Ban a member from this server")
+@admin_only()
+@app_commands.describe(member="Member to ban", reason="Reason for the ban")
+async def ban(interaction: discord.Interaction, member: discord.Member, reason: str = "No reason provided") -> None:
+    await member.ban(reason=f"{reason} (by {interaction.user})")
+    await interaction.response.send_message(f"Banned {member.mention}.", ephemeral=True)
+
+
+@bot.tree.command(name="kick", description="Kick a member from this server")
+@admin_only()
+@app_commands.describe(member="Member to kick", reason="Reason for the kick")
+async def kick(interaction: discord.Interaction, member: discord.Member, reason: str = "No reason provided") -> None:
+    await member.kick(reason=f"{reason} (by {interaction.user})")
+    await interaction.response.send_message(f"Kicked {member.mention}.", ephemeral=True)
+
+
+@bot.tree.command(name="mute", description="Timeout a member")
+@admin_only()
+@app_commands.describe(member="Member to timeout", minutes="Timeout length (1–40320 minutes)", reason="Reason")
+async def mute(interaction: discord.Interaction, member: discord.Member, minutes: app_commands.Range[int, 1, 40320], reason: str = "No reason provided") -> None:
+    guild = get_guild(interaction)
+    await member.timeout(timedelta(minutes=minutes), reason=f"{reason} (by {interaction.user})")
+    await bot.log(guild, f"⏱️ {member} was timed out for {minutes} minutes by {interaction.user}. Reason: {reason}")
+    await interaction.response.send_message(f"Timed out {member.mention} for {minutes} minutes.", ephemeral=True)
+
+
+@bot.tree.command(name="unmute", description="Remove a member's timeout")
+@admin_only()
+async def unmute(interaction: discord.Interaction, member: discord.Member) -> None:
+    guild = get_guild(interaction)
+    await member.timeout(None, reason=f"Timeout removed by {interaction.user}")
+    await bot.log(guild, f"🔊 Timeout removed for {member} by {interaction.user}.")
+    await interaction.response.send_message(f"Removed timeout for {member.mention}.", ephemeral=True)
+
+
+@bot.tree.command(name="untimeout", description="Remove a member's timeout")
+@staff_only()
+@app_commands.describe(member="Member whose timeout to remove")
+async def untimeout(interaction: discord.Interaction, member: discord.Member) -> None:
+    guild = get_guild(interaction)
+    await member.timeout(None, reason=f"Timeout removed by {interaction.user}")
+    await bot.log(guild, f"🔊 Timeout removed for {member} by {interaction.user} (/untimeout).")
+    embed = discord.Embed(
+        title="Timeout removed",
+        description=f"{member.mention} can talk again.",
+        color=discord.Color.green(),
+    )
+    embed.set_footer(text=f"Removed by {interaction.user}")
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+@bot.tree.command(name="lock", description="Lock all text channels against @everyone")
+@admin_only()
+async def lock(interaction: discord.Interaction) -> None:
+    guild = get_guild(interaction)
+    await interaction.response.defer(ephemeral=True)
+    count = sum(1 for (guild_id, _) in bot.lockdown_backups if guild_id == guild.id)
+    changed = await bot.apply_lockdown(guild)
+    await bot.log(guild, f"🔒 Server lockdown enabled by {interaction.user}.")
+    await interaction.followup.send(f"Lockdown enabled. {count + int(changed)} channel(s) locked.", ephemeral=True)
+
+
+@bot.tree.command(name="unlock", description="Restore channel permissions saved by the bot's lockdown")
+@admin_only()
+async def unlock(interaction: discord.Interaction) -> None:
+    guild = get_guild(interaction)
+    await interaction.response.defer(ephemeral=True)
+    count = await bot.remove_lockdown(guild)
+    await bot.log(guild, f"🔓 Server lockdown lifted by {interaction.user}.")
+    await interaction.followup.send(f"Lockdown lifted. Restored {count} channel(s).", ephemeral=True)
+
+
+class VerifyView(discord.ui.View):
+    def __init__(self, verified_role_id: int, unverified_role_id: int):
+        super().__init__(timeout=None)
+        self.verified_role_id = verified_role_id
+        self.unverified_role_id = unverified_role_id
+
+    @discord.ui.button(label="Verify", style=discord.ButtonStyle.success, custom_id="security_bot:verify")
+    async def verify(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message("Verify in your server, not a direct message.", ephemeral=True)
+            return
+        guild = interaction.guild
+        verified = guild.get_role(self.verified_role_id) if guild else None
+        unverified = guild.get_role(self.unverified_role_id) if guild and self.unverified_role_id else None
+        if verified is None:
+            await interaction.response.send_message("Verification is not configured correctly. Contact a moderator.", ephemeral=True)
+            return
+        try:
+            await interaction.user.add_roles(verified, reason="Self-service verification")
+            if unverified and unverified in interaction.user.roles:
+                await interaction.user.remove_roles(unverified, reason="Member verified")
+        except discord.HTTPException:
+            await interaction.response.send_message("Could not assign your role. Please contact a moderator.", ephemeral=True)
+            return
+        await interaction.response.send_message("You are verified. Welcome!", ephemeral=True)
+
+
+@bot.tree.command(name="verify", description="Post the server verification panel")
+@admin_only()
+async def verify(interaction: discord.Interaction) -> None:
+    guild = get_guild(interaction)
+    role_id = int(bot.config.get("verified_role_id", 0))
+    unverified_id = int(bot.config.get("unverified_role_id", 0))
+    if not role_id or guild.get_role(role_id) is None:
+        await interaction.response.send_message("Set a valid verified_role_id in config.json first.", ephemeral=True)
+        return
+    channel_id = int(bot.config.get("verification_channel_id", 0))
+    channel = guild.get_channel(channel_id) if channel_id else interaction.channel
+    if not isinstance(channel, discord.TextChannel):
+        await interaction.response.send_message("Set verification_channel_id to a text channel.", ephemeral=True)
+        return
+    await channel.send("Click the button below to verify and unlock the server.", view=VerifyView(role_id, unverified_id))
+    await interaction.response.send_message(f"Verification panel posted in {channel.mention}.", ephemeral=True)
+
+
+@bot.tree.error
+async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
+    if isinstance(error, app_commands.MissingPermissions):
+        message = "You need the Administrator permission to use this command."
+    elif isinstance(error, discord.Forbidden):
+        message = "I lack permission or my role is too low to do that."
+    else:
+        logging.error("Slash command failed: %s", error, exc_info=(type(error), error, error.__traceback__))
+        message = "The command failed. Check the bot permissions and server logs."
+    if interaction.response.is_done():
+        await interaction.followup.send(message, ephemeral=True)
+    else:
+        await interaction.response.send_message(message, ephemeral=True)
+
+
+def main() -> None:
+    load_dotenv(BASE_DIR / ".env")
+    token = os.getenv("DISCORD_TOKEN")
+    if not token or token == "put_your_bot_token_here":
+        raise RuntimeError("Set DISCORD_TOKEN in your .env file before starting the bot.")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    bot.run(token, log_handler=None)
+
+
+if __name__ == "__main__":
+    main()

@@ -448,7 +448,6 @@ BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc",
 async def on_message(message):
     if message.author.bot:
         return
-               import re
     msg_raw = message.content.lower()
     msg = re.sub(r'[^a-z0-9]', '', msg_raw)
     msg = re.sub(r'(.)\1+', r'\1', msg)

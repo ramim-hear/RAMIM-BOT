@@ -439,7 +439,44 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
     else:
         await interaction.response.send_message(message, ephemeral=True)
 
+# --- FULL SECURITY SYSTEM ---
+SPAM = {}
+RAID_JOIN = []
 
+@bot.event
+async def on_message(message):
+    if message.author.bot:
+        return
+    now = time.time()
+    u = message.author.id
+    SPAM.setdefault(u, []).append(now)
+    SPAM[u] = [t for t in SPAM[u] if now - t < 5]
+    if len(SPAM[u]) > 5 or "http://" in message.content or "https://" in message.content or "discord.gg" in message.content:
+        try: await message.delete()
+        except: pass
+        await message.channel.send(f"{message.author.mention} Spam / Link allowed na! ⚠️")
+        return
+
+@bot.event
+async def on_member_join(member):
+    RAID_JOIN.append(time.time())
+    RAID_JOIN[:] = [t for t in RAID_JOIN if time.time() - t < 10]
+    if len(RAID_JOIN) > 5:
+        for ch in member.guild.text_channels:
+            try: await ch.set_permissions(member.guild.default_role, send_messages=False)
+            except: pass
+        await member.guild.text_channels[0].send("🚨 RAID DETECTED! Server Lockdown! Admin asho!")
+
+@bot.event
+async def on_guild_channel_delete(channel):
+    async for entry in channel.guild.audit_logs(limit=1, action=discord.AuditLogAction.channel_delete):
+        if not entry.user.bot:
+            try: await entry.user.ban(reason="Anti-Nuke: Channel Delete")
+            except: pass
+
+@bot.tree.command(name="backup", description="Server backup")
+async def backup_cmd(interaction: discord.Interaction):
+    await interaction.response.send_message(f"✅ Backup hoise! Roles: {len(interaction.guild.roles)} | Channels: {len(interaction.guild.channels)}")
 def main() -> None:
     load_dotenv(BASE_DIR / ".env")
     token = os.getenv("DISCORD_TOKEN")

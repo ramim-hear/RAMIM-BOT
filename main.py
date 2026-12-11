@@ -476,7 +476,29 @@ async def on_guild_channel_delete(channel):
 
 @bot.tree.command(name="backup", description="Server backup")
 async def backup_cmd(interaction: discord.Interaction):
-    await interaction.response.send_message(f"✅ Backup hoise! Roles: {len(interaction.guild.roles)} | Channels: {len(interaction.guild.channels)}")
+    await interaction.response.send_message(f"✅ Backup hoise! Roles: {len(interaction.guild.roles)} | Channels: {len(interaction.guild.channels)}") 
+   # --- ONLY OWNER INVITE LOCK ---
+OWNER_ID = 1332256774375346311
+
+@bot.event
+async def on_guild_join(guild):
+    # Tui na thakle bot thakbo na
+    if guild.get_member(OWNER_ID) is None:
+        try:
+            await guild.leave()
+        except:
+            pass
+        return
+    # Ke invite dise check korbo
+    try:
+        async for entry in guild.audit_logs(action=discord.AuditLogAction.bot_add, limit=3):
+            if entry.target.id == bot.user.id:
+                if entry.user.id != OWNER_ID:
+                    await guild.leave()
+                    return
+                break
+    except:
+        pass 
 def main() -> None:
     load_dotenv(BASE_DIR / ".env")
     token = os.getenv("DISCORD_TOKEN")

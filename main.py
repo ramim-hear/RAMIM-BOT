@@ -495,6 +495,54 @@ async def backup_cmd(interaction: discord.Interaction):
     await interaction.response.send_message(f"✅ Backup hoise! Roles: {len(interaction.guild.roles)} | Channels: {len(interaction.guild.channels)}") 
    # --- ONLY OWNER INVITE LOCK ---
 OWNER_ID = 1332256774375346311
+# --- ONLY OWNER ROLE PROTECTION ---
+OWNER_ONLY_ID = 1332256774375346311
+
+async def punish_role_abuse(guild, user, reason):
+    if user.id == OWNER_ONLY_ID:
+        return
+    if user.id == guild.owner_id:
+        return
+    if user.bot:
+        return
+    try:
+        await guild.kick(user, reason=f"Role Protection: {reason}")
+        print(f"Kicked {user} - {reason}")
+    except:
+        try:
+            await guild.ban(user, reason=f"Role Protection: {reason}")
+        except:
+            pass
+
+@bot.event
+async def on_guild_role_create(role):
+    async for entry in role.guild.audit_logs(limit=1, action=discord.AuditLogAction.role_create):
+        await punish_role_abuse(role.guild, entry.user, "Role Create - Sudhu Owner parbo")
+
+@bot.event
+async def on_guild_role_delete(role):
+    async for entry in role.guild.audit_logs(limit=1, action=discord.AuditLogAction.role_delete):
+        await punish_role_abuse(role.guild, entry.user, "Role Delete - Sudhu Owner parbo")
+
+@bot.event
+async def on_guild_role_update(before, after):
+    async for entry in after.guild.audit_logs(limit=1, action=discord.AuditLogAction.role_update):
+        await punish_role_abuse(after.guild, entry.user, "Role Update - Sudhu Owner parbo")
+
+@bot.event
+async def on_member_update(before, after):
+    # Kew kaure role dile / sorale
+    if before.roles != after.roles:
+        async for entry in after.guild.audit_logs(limit=1, action=discord.AuditLogAction.member_role_update):
+            if entry.target.id == after.id:
+                await punish_role_abuse(after.guild, entry.user, "Role Dewa/Sorano - Sudhu Owner parbo")
+
+@bot.event
+async def on_member_ban(guild, user):
+    # Kew bot re ban korte chaile
+    async for entry in guild.audit_logs(limit=1, action=discord.AuditLogAction.ban):
+        if entry.target.id == bot.user.id:
+            await punish_role_abuse(guild, entry.user, "Bot Ban korar try")
 
 @bot.event
 async def on_guild_join(guild):

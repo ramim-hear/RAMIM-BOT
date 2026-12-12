@@ -533,7 +533,7 @@ async def on_message(message):
             if "nuke" in msg:
         await message.channel.send("nuke dite aisos magir pula? Nuke tor putki diya demu dara")
         return
-    for word in BAD_WORDS:
+              for word in BAD_WORDS:
         if word in msg:
             try:
                 await message.delete()

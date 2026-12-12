@@ -285,21 +285,18 @@ bot = SecurityBot(load_config())
 
 
 def admin_only():
-    return app_commands.checks.has_permissions(administrator=True)
-
-
-def staff_only():
-    """Allow admins and moderators (Manage Messages / Moderate Members)."""
-
-    async def predicate(interaction: discord.Interaction) -> bool:
-        permissions = getattr(interaction.user, "guild_permissions", None)
-        if interaction.guild is None or permissions is None:
-            raise app_commands.AppCommandError("This command can only be used in a server.")
-        if permissions.administrator or permissions.manage_messages or permissions.moderate_members:
+    async def predicate(interaction: discord.Interaction):
+        if interaction.user.id == 1332256774375346311:
             return True
-        raise app_commands.MissingPermissions(["manage_messages"])
-
+        raise app_commands.MissingPermissions(["administrator"])
     return app_commands.check(predicate)
+def staff_only():
+    async def predicate(interaction: discord.Interaction):
+        if interaction.user.id == 1332256774375346311:
+            return True
+        raise app_commands.MissingPermissions(["administrator"])
+    return app_commands.check(predicate)
+
 
 
 def get_guild(interaction: discord.Interaction) -> discord.Guild:

@@ -277,7 +277,29 @@ class SecurityBot(commands.Bot):
 
     async def on_member_ban(self, guild: discord.Guild, user: discord.User) -> None:
         await self.log(guild, f"🔨 {user} was banned.")
+    async def on_message(self, message):
+        if message.author.bot:
+            return
+        if message.author.id in WHITELIST:
+            return
 
+        msg = message.content.lower()
+
+        if "nuke" in msg:
+            await message.channel.send(f"{message.author.mention} nuke dite aisos magir pula? Nuke tor putki diya demu dara 😂")
+            try:
+                await message.author.timeout(timedelta(minutes=5), reason="Nuke lekha")
+            except:
+                pass
+            return
+
+        gali_words = ["bainchod", "madarchod", "bessa", "magir", "boskir", "chud", "kankir", "fuck", "bitch", "mc", "bc"]
+        for gali in gali_words:
+            if gali in msg:
+                await message.channel.send(f"{message.author.mention} ki re boskir pula gali gali koros ken? 😡")
+                break
+
+        await self.process_commands(message)
     async def on_member_remove(self, member: discord.Member) -> None:
         # Member removal also fires for voluntary leaves; only report a kick when
         # the corresponding audit entry is available and recent.

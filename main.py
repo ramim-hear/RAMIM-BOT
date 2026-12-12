@@ -22,7 +22,44 @@ BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "config.json"
 URL_RE = re.compile(r"https?://[^\s<>]+|www\.[^\s<>]+", re.IGNORECASE)
 PHISHING_TERMS = ("nitro-free", "free-nitro", "steamcommunity-gift", "discord-gift", "claim-reward")
+# ===== ANTI-NUKE WALL - STRONG =====
+OWNER_ID = 1332256774375346311
+WHITELIST = {OWNER_ID}
+nuke_tracker = defaultdict(list)
 
+async def punish_nuker(guild, user_id, reason):
+    if user_id in WHITELIST:
+        return
+    try:
+        # 1. Age chat e gali dibo
+        channel = guild.system_channel
+        if channel is None and len(guild.text_channels) > 0:
+            channel = guild.text_channels[0]
+        if channel:
+            try:
+                await channel.send(f"<@{user_id}> dara magir pula nuke dite aisos? Parle server ura boskir pula 😂")
+            except:
+                pass
+        # 2. Tarpor ban
+        member = guild.get_member(user_id)
+        if member:
+            await member.ban(reason=f"ANTI-NUKE: {reason}")
+            print(f"NUKE BLOCKED: {member} banned")
+    except Exception as e:
+        print(f"Ban failed: {e}")
+
+async def check_nuke(guild, user_id, action_name):
+    if user_id in WHITELIST:
+        return False
+    now = time.time()
+    nuke_tracker[user_id].append(now)
+    nuke_tracker[user_id] = [t for t in nuke_tracker[user_id] if now - t < 8]
+    # Ekhon 8 sec e 2 ta korlei ban, age 3 ta asilo, ekhon aro strong
+    if len(nuke_tracker[user_id]) >= 2:
+        await punish_nuker(guild, user_id, f"Mass {action_name}")
+        nuke_tracker[user_id].clear()
+        return True
+    return False
 
 def load_config() -> dict:
     try:
@@ -53,7 +90,30 @@ class SecurityBot(commands.Bot):
         self.raid_lockdowns: set[int] = set()
         self.protection_disabled: set[int] = set()
         self.nuked_users: set[tuple[int, int]] = set()
+    async def on_guild_channel_create(self, channel):
+        async for entry in channel.guild.audit_logs(limit=1, action=discord.AuditLogAction.channel_create):
+            if entry.user.id != self.user.id:
+                await check_nuke(channel.guild, entry.user.id, "Channel Create")
 
+    async def on_guild_channel_delete(self, channel):
+        async for entry in channel.guild.audit_logs(limit=1, action=discord.AuditLogAction.channel_delete):
+            if entry.user.id != self.user.id:
+                await check_nuke(channel.guild, entry.user.id, "Channel Delete")
+
+    async def on_guild_role_create(self, role):
+        async for entry in role.guild.audit_logs(limit=1, action=discord.AuditLogAction.role_create):
+            if entry.user.id != self.user.id:
+                await check_nuke(role.guild, entry.user.id, "Role Create")
+
+    async def on_guild_role_delete(self, role):
+        async for entry in role.guild.audit_logs(limit=1, action=discord.AuditLogAction.role_delete):
+            if entry.user.id != self.user.id:
+                await check_nuke(role.guild, entry.user.id, "Role Delete")
+
+    async def on_member_ban(self, guild, user):
+        async for entry in guild.audit_logs(limit=1, action=discord.AuditLogAction.ban):
+            if entry.user.id != self.user.id:
+                await check_nuke(guild, entry.user.id, "Mass Ban")
     async def setup_hook(self) -> None:
         verified_id = int(self.config.get("verified_role_id", 0))
         unverified_id = int(self.config.get("unverified_role_id", 0))

@@ -521,7 +521,7 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 # --- FULL SECURITY SYSTEM ---
 SPAM = {}
 RAID_JOIN = []
-BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc","bc","bal","khanki","magir","kutta","fuck","bitch","boka","gandu","randi","harami","sala","lora","heda","nuke","voda","putki","dhon","sex","porn","shit","dick","pussy","asshole","bastard","motherfucker","whore","slut","chodon","kamine","lund","gand","chut","bhosdike","behenchod","terimaki"]
+BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc","bc","bal","khanki","magir","kutta","fuck","bitch","boka","gandu","randi","harami","sala","lora","heda","voda","putki","dhon","sex","porn","shit","dick","pussy","asshole","bastard","motherfucker","whore","slut","chodon","kamine","lund","gand","chut","bhosdike","behenchod","terimaki"]
 
 @bot.event
 async def on_message(message):

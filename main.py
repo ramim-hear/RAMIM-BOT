@@ -538,7 +538,7 @@ async def on_message(message):
                 pass
             try:
                 await message.author.timeout(discord.utils.utcnow() + timedelta(minutes=10), reason="Slang use")
-                await message.channel.send(f"{message.author.mention} Slang use korsos! 10 min Timeout! 🤫")
+                await message.channel.send(f"{message.author.mention} ki re boskir pula gali gali koros ken?")
             except:
                 await message.channel.send(f"{message.author.mention} Gali dibi na!")
             return     

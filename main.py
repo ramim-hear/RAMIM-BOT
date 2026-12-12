@@ -530,6 +530,9 @@ async def on_message(message):
     msg_raw = message.content.lower()
     msg = re.sub(r'[^a-z0-9]', '', msg_raw)
     msg = re.sub(r'(.)\1+', r'\1', msg)
+        if "nuke" in msg:
+        await message.channel.send("nuke dite aisos magir pula? Nuke tor putki diya demu dara")
+        return
     for word in BAD_WORDS:
         if word in msg:
             try:

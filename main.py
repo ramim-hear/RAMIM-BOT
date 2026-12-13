@@ -645,6 +645,38 @@ async def on_guild_join(guild):
                 break
     except:
         pass 
+        @bot.event
+async def on_member_join(member):
+    # --- ONLY OWNER BOT WALL ---
+    if member.bot and member.id != bot.user.id:
+        try:
+            async for entry in member.guild.audit_logs(limit=3, action=discord.AuditLogAction.bot_add):
+                if entry.target.id == member.id:
+                    if entry.user.id == OWNER_ID:
+                        return
+                    await member.kick(reason="Only Owner can add bot")
+                    try:
+                        await entry.user.kick(reason="Added bot without Owner permission")
+                    except:
+                        pass
+                    return
+        except:
+            pass
+        try:
+            await member.kick(reason="Only Owner can add bot")
+        except:
+            pass
+        return
+
+    # --- RAID PROTECTION - ager ta ---
+    RAID_JOIN.append(time.time())
+    RAID_JOIN[:] = [t for t in RAID_JOIN if time.time() - t < 10]
+    if len(RAID_JOIN) > 5:
+        for ch in member.guild.text_channels:
+            try:
+                await ch.set_permissions(member.guild.default_role, send_messages=False)
+            except:
+                pass
 def main() -> None:
     load_dotenv(BASE_DIR / ".env")
     token = os.getenv("DISCORD_TOKEN")

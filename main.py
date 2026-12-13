@@ -685,7 +685,7 @@ ANTINUKE = True
 
 @bot.tree.command(name="lockdown", description="Pura server lock koro")
 async def lockdown(interaction: discord.Interaction):
-        await interaction.response.defer()
+    await interaction.response.defer()
     if interaction.user.id != OWNER_ID:
         return await interaction.followup.send("Tui Owner na!", ephemeral=True)
     for ch in interaction.guild.text_channels:

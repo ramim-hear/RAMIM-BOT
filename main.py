@@ -449,14 +449,15 @@ async def lock(interaction: discord.Interaction) -> None:
     await interaction.followup.send(f"Lockdown enabled. {count + int(changed)} channel(s) locked.", ephemeral=True)
 
 
-@bot.tree.command(name="unlock", description="Restore channel permissions saved by the bot's lockdown")
+@bot.tree.command(name="unlock", description="Unlock all text channels")
 @admin_only()
 async def unlock(interaction: discord.Interaction) -> None:
-    guild = get_guild(interaction)
-    await interaction.response.defer(ephemeral=True)
-    count = await bot.remove_lockdown(guild)
+    await interaction.response.defer()
+    guild = interaction.guild
+    for ch in guild.text_channels:
+        await ch.set_permissions(guild.default_role, send_messages=True)
     await bot.log(guild, f"🔓 Server lockdown lifted by {interaction.user}.")
-    await interaction.followup.send(f"Lockdown lifted. Restored {count} channel(s).", ephemeral=True)
+    await interaction.followup.send("🔓 Server Unlocked!")
 
 
 class VerifyView(discord.ui.View):

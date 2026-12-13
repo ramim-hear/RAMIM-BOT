@@ -704,7 +704,15 @@ async def whitelist(interaction: discord.Interaction, member: discord.Member):
         return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
     WHITELIST.add(member.id)
     await interaction.response.send_message(f"✅ {member.mention} ekhon safe!")
-
+@bot.tree.command(name="unwhitelist", description="Whitelist theke shorao")
+async def unwhitelist(interaction: discord.Interaction, member: discord.Member):
+    if interaction.user.id != OWNER_ID:
+        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
+    if member.id in WHITELIST:
+        WHITELIST.remove(member.id)
+        await interaction.response.send_message(f"❌ {member.mention} re whitelist theke shorano hoise!")
+    else:
+        await interaction.response.send_message(f"{member.mention} whitelist e nai!")
 @bot.tree.command(name="massban", description="Raid aile sobaire ban")
 async def massban(interaction: discord.Interaction):
     if interaction.user.id != OWNER_ID:

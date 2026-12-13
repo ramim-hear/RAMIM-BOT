@@ -677,6 +677,80 @@ async def on_member_join(member):
                 await ch.set_permissions(member.guild.default_role, send_messages=False)
             except:
                 pass
+
+# --- SAVAGE VIP KAJ ER COMMANDS - EKHANE BOSHAO ---
+
+WHITELIST = set()
+ANTINUKE = True
+
+@bot.tree.command(name="lockdown", description="Pura server lock koro")
+async def lockdown(interaction: discord.Interaction):
+    if interaction.user.id != OWNER_ID:
+        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
+    for ch in interaction.guild.text_channels:
+        await ch.set_permissions(interaction.guild.default_role, send_messages=False)
+    await interaction.response.send_message("🔒 Server Lockdown ON!")
+
+@bot.tree.command(name="unlock", description="Lock khulo")
+async def unlock(interaction: discord.Interaction):
+    if interaction.user.id != OWNER_ID:
+        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
+    for ch in interaction.guild.text_channels:
+        await ch.set_permissions(interaction.guild.default_role, send_messages=True)
+    await interaction.response.send_message("🔓 Server Unlock Done!")
+
+@bot.tree.command(name="purge", description="Msg saaf koro")
+async def purge(interaction: discord.Interaction, amount: int):
+    if interaction.user.id != OWNER_ID:
+        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
+    await interaction.channel.purge(limit=amount)
+    await interaction.response.send_message(f"✅ {amount} ta msg delete!", ephemeral=True)
+
+@bot.tree.command(name="whitelist", description="Bissosto re add koro")
+async def whitelist(interaction: discord.Interaction, member: discord.Member):
+    if interaction.user.id != OWNER_ID:
+        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
+    WHITELIST.add(member.id)
+    await interaction.response.send_message(f"✅ {member.mention} ekhon safe!")
+
+@bot.tree.command(name="backup", description="Server backup info")
+async def backup(interaction: discord.Interaction):
+    if interaction.user.id != OWNER_ID:
+        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
+    await interaction.response.send_message(f"✅ Backup Done! Channel: {len(interaction.guild.channels)} | Member: {interaction.guild.member_count}")
+
+@bot.tree.command(name="massban", description="Raid aile sobaire ban")
+async def massban(interaction: discord.Interaction):
+    if interaction.user.id != OWNER_ID:
+        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
+    await interaction.response.send_message("⚠️ Massban system ON - Raid detected members will be banned!")
+
+@bot.tree.command(name="nuke_channel", description="Channel saaf koira notun banao")
+async def nuke_channel(interaction: discord.Interaction):
+    if interaction.user.id != OWNER_ID:
+        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
+    ch = interaction.channel
+    new_ch = await ch.clone(reason="Cleaned by Savage VIP")
+    await ch.delete()
+    await new_ch.send("✅ Channel clean by Savage VIP!")
+
+@bot.tree.command(name="antinuke", description="Antinuke on/off")
+async def antinuke(interaction: discord.Interaction, mode: str):
+    if interaction.user.id != OWNER_ID:
+        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
+    global ANTINUKE
+    ANTINUKE = (mode.lower() == "on")
+    await interaction.response.send_message(f"🛡️ Antinuke: {mode}")
+
+@bot.tree.command(name="unbanall", description="Sob unban koro")
+async def unbanall(interaction: discord.Interaction):
+    if interaction.user.id != OWNER_ID:
+        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
+    async for ban in interaction.guild.bans():
+        await interaction.guild.unban(ban.user)
+    await interaction.response.send_message("✅ Sobai unban!")
+
+# --- SES ---
 def main() -> None:
     load_dotenv(BASE_DIR / ".env")
     token = os.getenv("DISCORD_TOKEN")

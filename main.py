@@ -691,14 +691,6 @@ async def lockdown(interaction: discord.Interaction):
         await ch.set_permissions(interaction.guild.default_role, send_messages=False)
     await interaction.response.send_message("🔒 Server Lockdown ON!")
 
-@bot.tree.command(name="unlock", description="Lock khulo")
-async def unlock(interaction: discord.Interaction):
-    if interaction.user.id != OWNER_ID:
-        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
-    for ch in interaction.guild.text_channels:
-        await ch.set_permissions(interaction.guild.default_role, send_messages=True)
-    await interaction.response.send_message("🔓 Server Unlock Done!")
-
 @bot.tree.command(name="purge", description="Msg saaf koro")
 async def purge(interaction: discord.Interaction, amount: int):
     if interaction.user.id != OWNER_ID:
@@ -712,12 +704,6 @@ async def whitelist(interaction: discord.Interaction, member: discord.Member):
         return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
     WHITELIST.add(member.id)
     await interaction.response.send_message(f"✅ {member.mention} ekhon safe!")
-
-@bot.tree.command(name="backup", description="Server backup info")
-async def backup(interaction: discord.Interaction):
-    if interaction.user.id != OWNER_ID:
-        return await interaction.response.send_message("Tui Owner na!", ephemeral=True)
-    await interaction.response.send_message(f"✅ Backup Done! Channel: {len(interaction.guild.channels)} | Member: {interaction.guild.member_count}")
 
 @bot.tree.command(name="massban", description="Raid aile sobaire ban")
 async def massban(interaction: discord.Interaction):

@@ -645,7 +645,7 @@ async def on_guild_join(guild):
                 break
     except:
         pass 
-        @bot.event
+@bot.event
 async def on_member_join(member):
     # --- ONLY OWNER BOT WALL ---
     if member.bot and member.id != bot.user.id:

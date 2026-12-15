@@ -525,9 +525,56 @@ ANTISPAM_TRACKER = defaultdict(list)
 RAID_JOIN = []
 BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc","bc","bal","khanki","magir","kutta","fuck","bitch","boka","gandu","randi","harami","sala","lora","heda","voda","putki","dhon","sex","porn","shit","dick","pussy","asshole","bastard","motherfucker","whore","slut","chodon","kamine","lund","gand","chut","bhosdike","behenchod","terimaki"]
 
+# --- PROHORI REPEAT GUARD: same text 3x in a row within 15 seconds ---
+PROHORI_TRACKER = defaultdict(list)
+PROHORI_LIMIT = 3
+PROHORI_WINDOW = 15
+PROHORI_TIMEOUT_MINUTES = 2
+
+async def prohori_repeat_guard(message) -> bool:
+    guild = message.guild
+    if guild is None or not isinstance(message.author, discord.Member):
+        return False
+    if message.author.id == OWNER_ID or message.author.id == guild.owner_id:
+        return False
+    text = re.sub(r"\s+", " ", message.content or "").strip().casefold()
+    if not text:
+        PROHORI_TRACKER[(guild.id, message.author.id)] = []
+        return False
+    now = time.time()
+    key = (guild.id, message.author.id)
+    hist = [(t, c, m) for (t, c, m) in PROHORI_TRACKER[key] if now - t <= PROHORI_WINDOW]
+    hist.append((now, text, message))
+    # "in a row": only the trailing run of identical texts counts
+    run = []
+    for item in reversed(hist):
+        if item[1] != text:
+            break
+        run.append(item)
+    hist = list(reversed(run)) if len(run) < PROHORI_LIMIT else []
+    PROHORI_TRACKER[key] = hist
+    if len(run) < PROHORI_LIMIT:
+        return False
+    for _, _, m in run:
+        try:
+            await m.delete()
+        except discord.HTTPException:
+            logging.exception("Prohori Repeat Guard: delete failed")
+    try:
+        await message.author.timeout(timedelta(minutes=PROHORI_TIMEOUT_MINUTES), reason="Prohori Repeat Guard")
+    except discord.HTTPException:
+        logging.exception("Prohori Repeat Guard: timeout failed")
+    try:
+        await message.channel.send(f"{message.author.mention} Kita Re Bogar Fua Balfaknami Koros Kene")
+    except discord.HTTPException:
+        logging.exception("Prohori Repeat Guard: send failed")
+    return True
+
 @bot.event
 async def on_message(message):
     if message.author.bot:
+        return
+    if await prohori_repeat_guard(message):
         return
     # --- ANTI-SPAM: 3 messages in 5 seconds = 5 minute timeout ---
     if message.guild and isinstance(message.author, discord.Member):

@@ -533,16 +533,27 @@ async def on_message(message):
     if message.guild and isinstance(message.author, discord.Member):
         _now = time.time()
         _key = (message.guild.id, message.author.id)
-        _hist = [t for t in ANTISPAM_TRACKER[_key] if _now - t < 5]
-        _hist.append(_now)
+        _hist = [(t, m) for (t, m) in ANTISPAM_TRACKER[_key] if _now - t < 5]
+        _hist.append((_now, message))
         ANTISPAM_TRACKER[_key] = _hist
         if len(_hist) >= 3:
             ANTISPAM_TRACKER[_key] = []
+            # 1. Delete all 3 messages
+            for _, _m in _hist[-3:]:
+                try:
+                    await _m.delete()
+                except discord.HTTPException:
+                    logging.exception("Anti-spam delete failed")
+            # 2. Timeout for 5 minutes
             try:
                 await message.author.timeout(timedelta(minutes=5), reason="Anti-Spam: 3 messages in 5 seconds")
-                await message.channel.send(f"{message.author.mention} Je kire bukachuda Spam koros Ken Chat e")
             except discord.HTTPException:
                 logging.exception("Anti-spam timeout failed")
+            # 3. Warning message in the same channel
+            try:
+                await message.channel.send(f"{message.author.mention} ki re Bukachuda Tui Chat E Spam Kortasos ken ?")
+            except discord.HTTPException:
+                logging.exception("Anti-spam send failed")
             return
     msg_raw = message.content.lower()
     msg = re.sub(r'[^a-z0-9]', '', msg_raw)

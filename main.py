@@ -169,11 +169,6 @@ class SecurityBot(commands.Bot):
         if not message.guild or message.author.bot or not isinstance(message.author, discord.Member):
             return
 
-        # Duplicate spam runs for everyone except the server owner, so it is checked
-        # before the manage_messages exemption below.
-        if await self.check_repeat_guard(message):
-            return
-
         if message.author.guild_permissions.manage_messages:
             return
 
@@ -194,77 +189,6 @@ class SecurityBot(commands.Bot):
             except discord.HTTPException:
                 logging.exception("Could not remove filtered message")
             return
-
-        now = time.monotonic()
-        key = (message.guild.id, message.author.id)
-        timestamps = self.message_times[key]
-        timestamps.append(now)
-        window = max(1, int(self.config.get("spam_window_seconds", 8)))
-        while timestamps and now - timestamps[0] > window:
-            timestamps.popleft()
-        threshold = max(2, int(self.config.get("spam_messages", 6)))
-        if len(timestamps) >= threshold:
-            timestamps.clear()
-            minutes = max(1, int(self.config.get("spam_timeout_minutes", 10)))
-            try:
-                await message.author.timeout(timedelta(minutes=minutes), reason="Automatic anti-spam timeout")
-                await self.log(message.guild, f"⏱️ Timed out {message.author.mention} for spam ({minutes} minutes).")
-            except discord.HTTPException:
-                logging.exception("Could not timeout spammer")
-
-    async def check_repeat_guard(self, message: discord.Message) -> bool:
-        """Delete a run of identical messages and timeout the author.
-
-        Works in every channel the bot can see, voice channel text chats included,
-        since those arrive here too. The server owner is never touched.
-        """
-        guild = message.guild
-        if guild is None:
-            return False
-        if message.author.id == guild.owner_id:
-            return False
-
-        content = re.sub(r"\s+", " ", message.content).strip().casefold()
-        if not content:
-            return False
-
-        now = time.monotonic()
-        key = (guild.id, message.author.id)
-        history = self.recent_messages[key]
-        window = max(1, int(self.config.get("duplicate_window_seconds", 300)))
-        while history and now - history[0][0] > window:
-            history.popleft()
-        history.append((now, content, message))
-
-        limit = max(2, int(self.config.get("duplicate_messages", 3)))
-        matches = [entry for entry in history if entry[1] == content]
-        if len(matches) < limit:
-            return False
-
-        for _, _, previous in matches:
-            try:
-                await previous.delete()
-            except discord.HTTPException:
-                logging.exception("Could not delete a duplicate message in channel %s", previous.channel.id)
-
-        removed = {id(entry[2]) for entry in matches}
-        self.recent_messages[key] = deque(entry for entry in history if id(entry[2]) not in removed)
-
-        minutes = max(1, int(self.config.get("duplicate_timeout_minutes", 5)))
-        timeout_note = ""
-        try:
-            await message.author.timeout(timedelta(minutes=minutes), reason="Duplicate spam")
-        except discord.HTTPException:
-            timeout_note = " (timeout failed: my role is too low)"
-            logging.exception("Could not timeout the duplicate spammer")
-
-        where = ", ".join(dict.fromkeys(entry[2].channel.mention for entry in matches))
-        await self.log(
-            guild,
-            f"♻️ Deleted {len(matches)} identical messages from {message.author.mention} in {where} "
-            f"and timed them out for {minutes} minutes{timeout_note}.",
-        )
-        return True
 
     async def on_message_delete(self, message: discord.Message) -> None:
         if message.guild and not message.author.bot:
@@ -520,12 +444,10 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
         await interaction.response.send_message(message, ephemeral=True)
 
 # --- FULL SECURITY SYSTEM ---
-SPAM = {}
-ANTISPAM_TRACKER = defaultdict(list)
 RAID_JOIN = []
 BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc","bc","bal","khanki","magir","kutta","fuck","bitch","boka","gandu","randi","harami","sala","lora","heda","voda","putki","dhon","sex","porn","shit","dick","pussy","asshole","bastard","motherfucker","whore","slut","chodon","kamine","lund","gand","chut","bhosdike","behenchod","terimaki"]
 
-# --- OLD SYSTEM: same message 3 times within 15 seconds ---
+# --- SPAM SYSTEM (only one): same message 3 times within 15 seconds ---
 REPEAT_TRACKER = defaultdict(list)
 REPEAT_LIMIT = 3
 REPEAT_WINDOW = 15
@@ -574,33 +496,6 @@ async def on_message(message):
         return
     if await same_message_guard(message):
         return
-    # --- ANTI-SPAM: 3 messages in 5 seconds = 5 minute timeout ---
-    if message.guild and isinstance(message.author, discord.Member):
-        _now = time.time()
-        _key = (message.guild.id, message.author.id)
-        _hist = [(t, m) for (t, m) in ANTISPAM_TRACKER[_key] if _now - t < 5]
-        _hist.append((_now, message))
-        ANTISPAM_TRACKER[_key] = _hist
-        if len(_hist) >= 3:
-            ANTISPAM_TRACKER[_key] = []
-            # 1. Delete all 3 messages
-            for _, _m in _hist[-3:]:
-                try:
-                    await _m.delete()
-                except discord.HTTPException:
-                    logging.exception("Anti-spam delete failed")
-            # 2. Warning message in the same channel
-            try:
-                await message.channel.send(f"{message.author.mention} ki re Bukachuda Tui Chat E Spam Kortasos ken ?")
-                print("MESSAGE SENT")
-            except Exception:
-                logging.exception("Anti-spam send failed")
-            # 3. Timeout for 5 minutes (LAST)
-            try:
-                await message.author.timeout(timedelta(minutes=5), reason="Anti-Spam: 3 messages in 5 seconds")
-            except Exception:
-                logging.exception("Anti-spam timeout failed")
-            return
     msg_raw = message.content.lower()
     msg = re.sub(r'[^a-z0-9]', '', msg_raw)
     msg = re.sub(r'(.)\1+', r'\1', msg)
@@ -619,11 +514,7 @@ async def on_message(message):
             except:
                 await message.channel.send(f"{message.author.mention} Gali dibi na!")
             return     
-    now = time.time()
-    u = message.author.id
-    SPAM.setdefault(u, []).append(now)
-    SPAM[u] = [t for t in SPAM[u] if now - t < 5]
-    if len(SPAM[u]) > 5 or "http://" in message.content or "https://" in message.content or "discord.gg" in message.content:
+    if "http://" in message.content or "https://" in message.content or "discord.gg" in message.content:
         try: await message.delete()
         except: pass
         await message.channel.send(f"{message.author.mention} Spam / Link allowed na! ⚠️")

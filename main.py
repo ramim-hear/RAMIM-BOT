@@ -171,7 +171,7 @@ class SecurityBot(commands.Bot):
 
         # Duplicate spam runs for everyone except the server owner, so it is checked
         # before the manage_messages exemption below.
-        if await self.check_duplicate_spam(message):
+        if await self.check_repeat_guard(message):
             return
 
         if message.author.guild_permissions.manage_messages:
@@ -212,7 +212,7 @@ class SecurityBot(commands.Bot):
             except discord.HTTPException:
                 logging.exception("Could not timeout spammer")
 
-    async def check_duplicate_spam(self, message: discord.Message) -> bool:
+    async def check_repeat_guard(self, message): discord.Message) -> bool:
         """Delete a run of identical messages and timeout the author.
 
         Works in every channel the bot can see, voice channel text chats included,

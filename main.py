@@ -521,6 +521,7 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 
 # --- FULL SECURITY SYSTEM ---
 SPAM = {}
+FAST_SPAM = {}
 RAID_JOIN = []
 BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc","bc","bal","khanki","magir","kutta","fuck","bitch","boka","gandu","randi","harami","sala","lora","heda","voda","putki","dhon","sex","porn","shit","dick","pussy","asshole","bastard","motherfucker","whore","slut","chodon","kamine","lund","gand","chut","bhosdike","behenchod","terimaki"]
 
@@ -528,6 +529,21 @@ BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc",
 async def on_message(message):
     if message.author.bot:
         return
+    if message.guild:
+        now = time.monotonic()
+        key = (message.guild.id, message.author.id)
+        timestamps = FAST_SPAM.setdefault(key, [])
+        timestamps.append(now)
+        FAST_SPAM[key] = [timestamp for timestamp in timestamps if now - timestamp <= 3]
+        if len(FAST_SPAM[key]) >= 3:
+            FAST_SPAM[key].clear()
+            try:
+                await message.author.timeout(timedelta(seconds=60), reason="Anti-spam: 3 messages in 3 seconds")
+            except discord.HTTPException:
+                logging.exception("Could not timeout spammer")
+            await message.channel.send(f"{message.author.mention} Spam Koros Ken Bukachuda")
+            return
+
     msg_raw = message.content.lower()
     msg = re.sub(r'[^a-z0-9]', '', msg_raw)
     msg = re.sub(r'(.)\1+', r'\1', msg)

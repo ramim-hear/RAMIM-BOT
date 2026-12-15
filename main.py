@@ -555,19 +555,17 @@ async def same_message_guard(message) -> bool:
             await m.delete()
         except Exception:
             logging.exception("Same-message guard: delete failed")
-    # 2. Timeout 5 minutes
+    # 2. Send the message in the same channel
+    try:
+        await message.channel.send(f"{message.author.mention} ki re Bukachuda Tui Chat E Spam Kortasos ken ?")
+        print("MESSAGE SENT")
+    except Exception:
+        logging.exception("Same-message guard: send failed")
+    # 3. Timeout 5 minutes (LAST)
     try:
         await message.author.timeout(timedelta(minutes=REPEAT_TIMEOUT_MINUTES), reason="Same message 3 times in 15 seconds")
     except Exception:
         logging.exception("Same-message guard: timeout failed")
-    # 3. Send the message in the same channel (AFTER the timeout code, always runs)
-    try:
-        perms = message.channel.permissions_for(guild.me)
-        if not perms.send_messages:
-            logging.error("Same-message guard: missing Send Messages permission in #%s", message.channel)
-        await message.channel.send(f"{message.author.mention} ki re Bukachuda Tui Chat E Spam Kortasos ken ?")
-    except Exception:
-        logging.exception("Same-message guard: send failed")
     return True
 
 @bot.event
@@ -591,16 +589,17 @@ async def on_message(message):
                     await _m.delete()
                 except discord.HTTPException:
                     logging.exception("Anti-spam delete failed")
-            # 2. Timeout for 5 minutes
-            try:
-                await message.author.timeout(timedelta(minutes=5), reason="Anti-Spam: 3 messages in 5 seconds")
-            except discord.HTTPException:
-                logging.exception("Anti-spam timeout failed")
-            # 3. Warning message in the same channel
+            # 2. Warning message in the same channel
             try:
                 await message.channel.send(f"{message.author.mention} ki re Bukachuda Tui Chat E Spam Kortasos ken ?")
-            except discord.HTTPException:
+                print("MESSAGE SENT")
+            except Exception:
                 logging.exception("Anti-spam send failed")
+            # 3. Timeout for 5 minutes (LAST)
+            try:
+                await message.author.timeout(timedelta(minutes=5), reason="Anti-Spam: 3 messages in 5 seconds")
+            except Exception:
+                logging.exception("Anti-spam timeout failed")
             return
     msg_raw = message.content.lower()
     msg = re.sub(r'[^a-z0-9]', '', msg_raw)

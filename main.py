@@ -212,7 +212,7 @@ class SecurityBot(commands.Bot):
             except discord.HTTPException:
                 logging.exception("Could not timeout spammer")
 
-    async def check_repeat_guard(self, message): discord.Message) -> bool:
+    async def check_repeat_guard(self, message: discord.Message) -> bool:
         """Delete a run of identical messages and timeout the author.
 
         Works in every channel the bot can see, voice channel text chats included,

@@ -553,17 +553,20 @@ async def same_message_guard(message) -> bool:
     for _, _, m in same:
         try:
             await m.delete()
-        except discord.HTTPException:
+        except Exception:
             logging.exception("Same-message guard: delete failed")
     # 2. Timeout 5 minutes
     try:
         await message.author.timeout(timedelta(minutes=REPEAT_TIMEOUT_MINUTES), reason="Same message 3 times in 15 seconds")
-    except discord.HTTPException:
+    except Exception:
         logging.exception("Same-message guard: timeout failed")
-    # 3. Warn in same channel
+    # 3. Send the message in the same channel (AFTER the timeout code, always runs)
     try:
+        perms = message.channel.permissions_for(guild.me)
+        if not perms.send_messages:
+            logging.error("Same-message guard: missing Send Messages permission in #%s", message.channel)
         await message.channel.send(f"{message.author.mention} ki re Bukachuda Tui Chat E Spam Kortasos ken ?")
-    except discord.HTTPException:
+    except Exception:
         logging.exception("Same-message guard: send failed")
     return True
 

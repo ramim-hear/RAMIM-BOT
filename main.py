@@ -525,13 +525,13 @@ ANTISPAM_TRACKER = defaultdict(list)
 RAID_JOIN = []
 BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc","bc","bal","khanki","magir","kutta","fuck","bitch","boka","gandu","randi","harami","sala","lora","heda","voda","putki","dhon","sex","porn","shit","dick","pussy","asshole","bastard","motherfucker","whore","slut","chodon","kamine","lund","gand","chut","bhosdike","behenchod","terimaki"]
 
-# --- PROHORI REPEAT GUARD: same text 3x in a row within 15 seconds ---
-PROHORI_TRACKER = defaultdict(list)
-PROHORI_LIMIT = 3
-PROHORI_WINDOW = 15
-PROHORI_TIMEOUT_MINUTES = 2
+# --- OLD SYSTEM: same message 3 times within 15 seconds ---
+REPEAT_TRACKER = defaultdict(list)
+REPEAT_LIMIT = 3
+REPEAT_WINDOW = 15
+REPEAT_TIMEOUT_MINUTES = 5
 
-async def prohori_repeat_guard(message) -> bool:
+async def same_message_guard(message) -> bool:
     guild = message.guild
     if guild is None or not isinstance(message.author, discord.Member):
         return False
@@ -539,42 +539,39 @@ async def prohori_repeat_guard(message) -> bool:
         return False
     text = re.sub(r"\s+", " ", message.content or "").strip().casefold()
     if not text:
-        PROHORI_TRACKER[(guild.id, message.author.id)] = []
         return False
     now = time.time()
     key = (guild.id, message.author.id)
-    hist = [(t, c, m) for (t, c, m) in PROHORI_TRACKER[key] if now - t <= PROHORI_WINDOW]
+    hist = [(t, c, m) for (t, c, m) in REPEAT_TRACKER[key] if now - t <= REPEAT_WINDOW]
     hist.append((now, text, message))
-    # "in a row": only the trailing run of identical texts counts
-    run = []
-    for item in reversed(hist):
-        if item[1] != text:
-            break
-        run.append(item)
-    hist = list(reversed(run)) if len(run) < PROHORI_LIMIT else []
-    PROHORI_TRACKER[key] = hist
-    if len(run) < PROHORI_LIMIT:
+    same = [item for item in hist if item[1] == text]
+    if len(same) < REPEAT_LIMIT:
+        REPEAT_TRACKER[key] = hist
         return False
-    for _, _, m in run:
+    REPEAT_TRACKER[key] = [item for item in hist if item[1] != text]
+    # 1. Delete those messages
+    for _, _, m in same:
         try:
             await m.delete()
         except discord.HTTPException:
-            logging.exception("Prohori Repeat Guard: delete failed")
+            logging.exception("Same-message guard: delete failed")
+    # 2. Timeout 5 minutes
     try:
-        await message.author.timeout(timedelta(minutes=PROHORI_TIMEOUT_MINUTES), reason="Prohori Repeat Guard")
+        await message.author.timeout(timedelta(minutes=REPEAT_TIMEOUT_MINUTES), reason="Same message 3 times in 15 seconds")
     except discord.HTTPException:
-        logging.exception("Prohori Repeat Guard: timeout failed")
+        logging.exception("Same-message guard: timeout failed")
+    # 3. Warn in same channel
     try:
-        await message.channel.send(f"{message.author.mention} Kita Re Bogar Fua Balfaknami Koros Kene")
+        await message.channel.send(f"{message.author.mention} ki re Bukachuda Tui Chat E Spam Kortasos ken ?")
     except discord.HTTPException:
-        logging.exception("Prohori Repeat Guard: send failed")
+        logging.exception("Same-message guard: send failed")
     return True
 
 @bot.event
 async def on_message(message):
     if message.author.bot:
         return
-    if await prohori_repeat_guard(message):
+    if await same_message_guard(message):
         return
     # --- ANTI-SPAM: 3 messages in 5 seconds = 5 minute timeout ---
     if message.guild and isinstance(message.author, discord.Member):

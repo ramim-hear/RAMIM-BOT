@@ -773,6 +773,28 @@ async def unbanall(interaction: discord.Interaction):
         await interaction.guild.unban(ban.user)
     await interaction.response.send_message("✅ Sobai unban!")
 
+# --- !clearall COMMAND (Admin / Moderator only) ---
+@bot.listen("on_message")
+async def clearall_listener(message: discord.Message):
+    if message.author.bot or not message.guild or not isinstance(message.author, discord.Member):
+        return
+    if message.content.strip().lower() != "!clearall":
+        return
+    perms = message.author.guild_permissions
+    is_staff = perms.administrator or perms.manage_messages or message.author.id == OWNER_ID
+    if not is_staff:
+        await message.channel.send("Tui eita use korte parbi na")
+        return
+    if not message.channel.permissions_for(message.guild.me).manage_messages:
+        await message.channel.send("Amar Manage Messages permission nai!")
+        return
+    try:
+        await message.channel.purge(limit=None)
+    except discord.HTTPException:
+        logging.exception("clearall failed")
+        return
+    await message.channel.send("Chat Clear Kore Disi")
+
 # --- SES ---
 def main() -> None:
     load_dotenv(BASE_DIR / ".env")

@@ -778,7 +778,7 @@ async def unbanall(interaction: discord.Interaction):
 async def clearall_listener(message: discord.Message):
     if message.author.bot or not message.guild or not isinstance(message.author, discord.Member):
         return
-    if message.content.strip().lower() != "!clearall":
+    if not message.content.strip().lower().startswith("!clearall"):
         return
     perms = message.author.guild_permissions
     is_staff = perms.administrator or perms.manage_messages or message.author.id == OWNER_ID

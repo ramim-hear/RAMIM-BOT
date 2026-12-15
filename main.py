@@ -78,7 +78,7 @@ def normalized_domains(config_key: str, config: dict) -> set[str]:
 
 class SecurityBot(commands.Bot):
     def __init__(self, config: dict):
-        intents = discord.Intents.default()
+        intents = discord.Intents.all()
         intents.members = True
         intents.message_content = True
         super().__init__(command_prefix="!", intents=intents)
@@ -521,6 +521,7 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 
 # --- FULL SECURITY SYSTEM ---
 SPAM = {}
+ANTISPAM_TRACKER = defaultdict(list)
 RAID_JOIN = []
 BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc","bc","bal","khanki","magir","kutta","fuck","bitch","boka","gandu","randi","harami","sala","lora","heda","voda","putki","dhon","sex","porn","shit","dick","pussy","asshole","bastard","motherfucker","whore","slut","chodon","kamine","lund","gand","chut","bhosdike","behenchod","terimaki"]
 
@@ -528,6 +529,21 @@ BAD_WORDS = ["maderchud","madarchod","maderchod","bokachoda","chud","chod","mc",
 async def on_message(message):
     if message.author.bot:
         return
+    # --- ANTI-SPAM: 3 messages in 5 seconds = 5 minute timeout ---
+    if message.guild and isinstance(message.author, discord.Member):
+        _now = time.time()
+        _key = (message.guild.id, message.author.id)
+        _hist = [t for t in ANTISPAM_TRACKER[_key] if _now - t < 5]
+        _hist.append(_now)
+        ANTISPAM_TRACKER[_key] = _hist
+        if len(_hist) >= 3:
+            ANTISPAM_TRACKER[_key] = []
+            try:
+                await message.author.timeout(timedelta(minutes=5), reason="Anti-Spam: 3 messages in 5 seconds")
+                await message.channel.send(f"{message.author.mention} Je kire bukachuda Spam koros Ken Chat e")
+            except discord.HTTPException:
+                logging.exception("Anti-spam timeout failed")
+            return
     msg_raw = message.content.lower()
     msg = re.sub(r'[^a-z0-9]', '', msg_raw)
     msg = re.sub(r'(.)\1+', r'\1', msg)
